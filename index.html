@@ -20,13 +20,14 @@
   }
   * { box-sizing: border-box; }
   body {
-    margin: 0; background: var(--bg); color: var(--text); overflow-x: hidden;
+    margin: 0; background: var(--bg); color: var(--text); overflow: hidden;
+    height: 100dvh; display: flex; flex-direction: column;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     font-size: 13px;
   }
   /* TradingView-style terminal: data header + full-screen chart + sliding drawer */
   header {
-    display: flex; align-items: center; gap: 12px;
+    display: flex; align-items: center; gap: 12px; flex: 0 0 auto;
     height: 58px; padding: 0 12px;
     background: var(--panel); border-bottom: 1px solid var(--border);
     white-space: nowrap; position: relative; z-index: 30;
@@ -69,7 +70,7 @@
   .book-toggle:hover, .book-toggle.active { color: var(--accent); border-color: var(--accent); }
 
   /* full-screen chart */
-  .layout { height: calc(100vh - 58px); position: relative; }
+  .layout { flex: 1 1 auto; min-height: 0; position: relative; }
   .chart-wrap { position: absolute; inset: 0; }
   .chart-canvas-wrap { position: absolute; inset: 0; }
   canvas { width: 100%; height: 100%; display: block; }
@@ -139,7 +140,38 @@
   @keyframes fu { from { color: var(--green); } to { color: var(--text); } }
   @keyframes fd { from { color: var(--red); } to { color: var(--text); } }
 
-  @media (max-width: 1100px) { .status .src span:last-child { display: none; } .hstat:nth-child(n+3) { display: none; } }
+  @media (max-width: 1100px) {
+    .status .src span:last-child { display: none; }
+    .hstat:nth-child(n+3) { display: none; }
+  }
+
+  /* ---------- mobile ---------- */
+  @media (max-width: 700px) {
+    .brand { font-size: 14px; }
+    header {
+      height: auto; min-height: 58px; padding: 6px 8px;
+      flex-wrap: wrap; gap: 6px 10px;
+    }
+    .brand { order: 1; }
+    .status { order: 2; margin-left: auto; gap: 8px; }
+    .book-toggle { order: 3; padding: 5px 8px; font-size: 10px; }
+    .asset-wrap { order: 4; }
+    .asset-btn { padding: 5px 8px; font-size: 12px; }
+    .hprice { order: 5; gap: 6px; }
+    #last { font-size: 18px; }
+    .hstats { order: 6; gap: 10px; width: 100%; }
+    .hstat { font-size: 10px; }
+    .hstat b { font-size: 12px; }
+    .hstat:nth-child(n+3) { display: none; }
+    .asset-menu { right: 0; left: auto; min-width: min(260px, calc(100vw - 16px)); }
+    .chart-label { font-size: 9px; top: 6px; right: 8px; max-width: 70%; }
+    .drawer { width: min(360px, 100vw); }
+    .sum-cell { padding: 6px 8px; font-size: 9px; }
+    .sum-cell b { font-size: 12px; }
+    .ladder-head, .ladder-row { grid-template-columns: 52px 1fr 1fr 42px; padding: 3px 6px; font-size: 10px; }
+    .book-cols, .book-row { padding: 3px 10px; font-size: 11px; }
+    .trade-cols, .trade-row { padding: 2px 10px; font-size: 11px; }
+  }
 </style>
 </head>
 <body>
@@ -469,20 +501,22 @@
     const data = charts[current] || [];
     if (!data.length) return;
 
-    const padL = 8, padR = 58, padT = 30, padB = 20;
+    const narrow = w < 700;                       // mobile layout
+    const shown = narrow ? Math.min(8, MAX_CANDLES) : MAX_CANDLES; // fewer candles => legible footprints
+    const fScale = narrow ? 0.82 : 1;             // compact fonts on mobile
+    const f = (px, mono = true) => `${(px * fScale).toFixed(1)}px ${mono ? "monospace" : "sans-serif"}`;
+    const padL = narrow ? 4 : 8, padR = narrow ? 46 : 58, padT = narrow ? 24 : 30, padB = 20;
     const plotW = w - padL - padR, plotH = h - padT - padB;
-    const visible = data.slice(-MAX_CANDLES);
+    const visible = data.slice(-shown);
     const min = Math.min(...visible.map(d => d.l)), max = Math.max(...visible.map(d => d.h));
     const range = (max - min) || 1;
     const step = plotW / visible.length;
-    const bw = Math.max(4, Math.min(10, step * 0.12));
+    const bw = Math.max(3, Math.min(10, step * 0.12));
     const x = i => padL + step * (i + 0.5);
     const y = v => padT + (1 - (v - min) / range) * plotH;
-    const barMax = Math.max(6, step * 0.32); // fat flow bars
-    const txtMax = Math.max(6, step * 0.20); // space reserved for the order table text
 
     // grid + price axis
-    ctx.strokeStyle = "#2b3139"; ctx.fillStyle = "#848e9c"; ctx.font = "11px sans-serif";
+    ctx.strokeStyle = "#2b3139"; ctx.fillStyle = "#848e9c"; ctx.font = f(11, false);
     ctx.textAlign = "left";
     for (let i = 0; i <= 4; i++) {
       const gy = padT + (i / 4) * plotH;
@@ -512,7 +546,7 @@
 
       // header: time + delta
       ctx.fillStyle = "#20262e"; ctx.fillRect(x0, topY - 14, colW, 12);
-      ctx.font = "bold 8px monospace"; ctx.textAlign = "center";
+      ctx.font = `bold ${f(8)}`; ctx.textAlign = "center";
       ctx.fillStyle = s.delta >= 0 ? "#0ecb81" : "#f6465d";
       ctx.fillText("Δ " + (s.delta >= 0 ? "+" : "") + s.delta.toFixed(2), cx, topY - 5);
       ctx.strokeStyle = "#363d47";
@@ -541,23 +575,23 @@
           const bwS = Math.max(2, (s.sell[b] / maxV) * (cellW - 3));
           ctx.fillStyle = "rgba(246,70,93,.65)";
           ctx.fillRect(leftCellX + cellW - bwS, rowY, bwS, rh);
-          ctx.font = "7px monospace"; ctx.textAlign = "right";
+          ctx.font = f(7); ctx.textAlign = "right";
           ctx.fillStyle = "#f6465d";
           ctx.fillText(s.sell[b].toFixed(2), leftCellX + cellW - 1, rowY + rh - 1);
         }
         // price label in center of candle strip
-        ctx.font = "6px monospace"; ctx.textAlign = "center"; ctx.fillStyle = "#9aa4b2";
+        ctx.font = f(6); ctx.textAlign = "center"; ctx.fillStyle = "#9aa4b2";
         ctx.fillText(Math.round(limitPrice), cx, rowY + rh - 1);
         // buy volume bar (right) + qty
         if (s.buy[b]) {
           const bwB = Math.max(2, (s.buy[b] / maxV) * (cellW - 3));
           ctx.fillStyle = "rgba(14,203,129,.65)";
           ctx.fillRect(rightCellX, rowY, bwB, rh);
-          ctx.font = "7px monospace"; ctx.textAlign = "left";
+          ctx.font = f(7); ctx.textAlign = "left";
           ctx.fillStyle = "#0ecb81";
           ctx.fillText(s.buy[b].toFixed(2), rightCellX + 1, rowY + rh - 1);
         }
-        if (b === s.poc) { ctx.fillStyle = "#ff9f43"; ctx.font = "7px monospace"; ctx.textAlign = "left"; ctx.fillText("POC", x0 + 1, rowY + 6); }
+        if (b === s.poc) { ctx.fillStyle = "#ff9f43"; ctx.font = f(7); ctx.textAlign = "left"; ctx.fillText("POC", x0 + 1, rowY + 6); }
       }
 
       // candle overlaid in center strip
@@ -579,7 +613,7 @@
     ctx.setLineDash([4, 4]); ctx.strokeStyle = rising ? "#0ecb81" : "#f6465d";
     ctx.beginPath(); ctx.moveTo(padL, ly); ctx.lineTo(padL + plotW, ly); ctx.stroke(); ctx.setLineDash([]);
     const tag = fmt(last, pricePrec(current));
-    ctx.font = "bold 11px sans-serif";
+    ctx.font = `bold ${f(11, false)}`;
     const tagW = Math.max(48, ctx.measureText(tag).width + 8);
     ctx.fillStyle = rising ? "#0ecb81" : "#f6465d";
     ctx.fillRect(w - tagW - 1, ly - 9, tagW, 18);
@@ -587,15 +621,17 @@
     ctx.fillText(tag, w - tagW + 3, ly + 4);
 
     // time labels
-    ctx.fillStyle = "#848e9c"; ctx.font = "11px sans-serif"; ctx.textAlign = "center";
+    ctx.fillStyle = "#848e9c"; ctx.font = f(11, false); ctx.textAlign = "center";
     [0, Math.floor(visible.length / 2), visible.length - 1].forEach(i => {
       const d = visible[i];
       const label = new Date(d.t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
       ctx.fillText(label, x(i), h - 5);
     });
     ctx.textAlign = "left";
-    $("chartLabel").textContent = "Order Flow · 1m · " + current.replace("USDT", "/USDT") +
-      "  (qty in " + asset + ")  ◀ SELL | BUY ▶   Δ=Delta   POC   VA   ◆=Imbalance   · click candle for summary";
+    $("chartLabel").textContent = canvas.clientWidth < 700
+      ? "Order Flow · 1m · " + current.replace("USDT", "/USDT") + " · " + asset + " · tap candle"
+      : "Order Flow · 1m · " + current.replace("USDT", "/USDT") +
+        "  (qty in " + asset + ")  ◀ SELL | BUY ▶   Δ=Delta   POC   VA   ◆=Imbalance   · click candle for summary";
   }
 
   // ---- click a candle to open its Dhan-style Trade Summary ----

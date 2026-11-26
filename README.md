@@ -156,6 +156,17 @@ A useful reading: if price closes green but Delta is strongly negative, buyers w
   Click `Order Book ▤` in the header to return to the depth view.
 - **Status dots**: green = source healthy. Red = disconnected; the socket auto-retries with a single guarded timer.
 
+### Mobile
+
+The layout is responsive (breakpoint at 700px):
+
+- Header wraps into multiple rows without horizontal scrolling; the asset button, price, and stats stay readable.
+- The chart shows **8 candles instead of 16** on narrow screens so each footprint remains legible, with slightly compact fonts and padding.
+- The Order Book drawer becomes full-width (`min(360px, 100vw)`).
+- The asset dropdown is right-aligned to stay inside the viewport.
+- Tap a candle to open the Candle Trade Summary, same as clicking on desktop.
+- Uses `100dvh` and a flex body so the chart always fits the visible screen height, including mobile browser chrome.
+
 ---
 
 ## Architecture
