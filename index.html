@@ -1,0 +1,730 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Orderflow Terminal — Live Binance Feed</title>
+<style>
+  :root {
+    --bg: #0b0e11;
+    --panel: #181a20;
+    --panel-2: #1e2329;
+    --border: #2b3139;
+    --text: #eaecef;
+    --muted: #848e9c;
+    --green: #0ecb81;
+    --red: #f6465d;
+    --accent: #f0b90b;
+    --dhan-orange: #ff9f43;
+    --dhan-blue: #2f80ed;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text); overflow-x: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font-size: 13px;
+  }
+  /* TradingView-style terminal: data header + full-screen chart + sliding drawer */
+  header {
+    display: flex; align-items: center; gap: 12px;
+    height: 58px; padding: 0 12px;
+    background: var(--panel); border-bottom: 1px solid var(--border);
+    white-space: nowrap; position: relative; z-index: 30;
+  }
+  .brand { font-size: 16px; font-weight: 700; color: var(--accent); letter-spacing: .4px; flex-shrink: 0; }
+  .brand small { display: none; }
+
+  /* asset selector */
+  .asset-wrap { position: relative; flex-shrink: 0; }
+  .asset-btn { display: flex; align-items: center; gap: 6px; cursor: pointer;
+    background: var(--panel-2); border: 1px solid var(--border); border-radius: 4px;
+    padding: 6px 10px; color: var(--text); font-size: 13px; font-weight: 600; }
+  .asset-btn:hover { border-color: var(--accent); }
+  .asset-btn .caret { color: var(--muted); font-size: 10px; }
+  .asset-menu { display: none; position: absolute; top: calc(100% + 4px); left: 0; z-index: 20;
+    background: var(--panel-2); border: 1px solid var(--border); border-radius: 5px;
+    min-width: 190px; box-shadow: 0 8px 24px rgba(0,0,0,.5); padding: 4px 0; }
+  .asset-menu.open { display: block; }
+  .wl-head { display: none; }
+  .wl-row { display: grid; grid-template-columns: 1fr auto; padding: 7px 12px; cursor: pointer; }
+  .wl-row:hover { background: #2b3139; }
+  .wl-row.active { background: #2b3139; border-left: 2px solid var(--accent); }
+  .wl-pair { font-weight: 600; }
+  .wl-price { text-align: right; font-variant-numeric: tabular-nums; }
+  .wl-chg { font-size: 11px; text-align: right; grid-column: 2; }
+
+  .hstats { display: flex; align-items: center; gap: 18px; min-width: 0; overflow: hidden; }
+  .hstat { color: var(--muted); font-size: 11px; line-height: 1.35; }
+  .hstat b { display: block; color: var(--text); font-size: 13px; font-weight: 600;
+    font-variant-numeric: tabular-nums; }
+  .hprice { display: flex; align-items: baseline; gap: 8px; flex-shrink: 0; }
+  #last { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  #chg { font-size: 12px; font-weight: 600; }
+  .status { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 11px; margin-left: auto; flex-shrink: 0; }
+  .src { display: flex; align-items: center; gap: 5px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--red); }
+  .dot.live { background: var(--green); box-shadow: 0 0 7px var(--green); }
+  .book-toggle { flex-shrink: 0; background: var(--panel-2); border: 1px solid var(--border);
+    color: var(--muted); border-radius: 4px; font-size: 11px; padding: 6px 10px; cursor: pointer; }
+  .book-toggle:hover, .book-toggle.active { color: var(--accent); border-color: var(--accent); }
+
+  /* full-screen chart */
+  .layout { height: calc(100vh - 58px); position: relative; }
+  .chart-wrap { position: absolute; inset: 0; }
+  .chart-canvas-wrap { position: absolute; inset: 0; }
+  canvas { width: 100%; height: 100%; display: block; }
+  .chart-label { position: absolute; top: 10px; right: 16px; color: var(--muted); font-size: 11px; pointer-events: none; }
+
+  /* sliding order-book drawer */
+  .drawer { position: absolute; top: 0; right: 0; bottom: 0; width: 320px; z-index: 10;
+    background: var(--panel); border-left: 1px solid var(--border);
+    transform: translateX(100%); transition: transform .25s ease; display: flex; flex-direction: column; }
+  .drawer.open { transform: translateX(0); }
+  .drawer h2 { margin: 0; padding: 11px 14px; font-size: 12px; font-weight: 600;
+    color: var(--muted); text-transform: uppercase; letter-spacing: .6px;
+    border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
+  .drawer h2 .close { cursor: pointer; color: var(--muted); font-size: 16px; line-height: 1; }
+  .drawer h2 .close:hover { color: var(--accent); }
+  .book { flex: 1; min-height: 200px; display: flex; flex-direction: column; }
+  .book-cols, .book-row { display: grid; grid-template-columns: 1fr 1fr; padding: 3px 14px;
+    font-variant-numeric: tabular-nums; font-size: 12px; }
+  .book-cols { color: var(--muted); font-size: 11px; padding-top: 8px; padding-bottom: 8px; }
+  .book-cols span:last-child, .book-row span:last-child { text-align: right; }
+  .book-side { flex: 1; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; }
+  .book-side.asks { justify-content: flex-start; }
+  .book-row { position: relative; }
+  .book-row .depth { position: absolute; top: 0; right: 0; bottom: 0; opacity: .16; z-index: 0; }
+  .book-row.ask .depth { background: var(--red); }
+  .book-row.bid .depth { background: var(--green); }
+  .book-row span { position: relative; z-index: 1; }
+  .book-row .price { font-weight: 500; }
+  .ask .price { color: var(--red); }
+  .bid .price { color: var(--green); }
+  .mid { text-align: center; padding: 6px; background: var(--panel-2); font-size: 13px;
+    font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  .trades { height: 220px; flex-shrink: 0; display: flex; flex-direction: column; border-top: 1px solid var(--border); }
+  .trades-body { overflow: hidden; flex: 1; }
+  .trade-cols, .trade-row { display: grid; grid-template-columns: 1fr 1fr 60px;
+    padding: 2px 14px; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .trade-cols { color: var(--muted); font-size: 11px; padding-top: 8px; padding-bottom: 8px; }
+  .trade-cols span:not(:first-child), .trade-row span:not(:first-child) { text-align: right; }
+  .buy { color: var(--green); }
+  .sell { color: var(--red); }
+
+  /* Candle Trade Summary (Dhan-style) */
+  .candle-summary { display: none; flex: 1; flex-direction: column; min-height: 0; }
+  .candle-summary.open { display: flex; }
+  .sum-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--border); }
+  .sum-cell { background: var(--panel-2); padding: 7px 12px; color: var(--muted); font-size: 10px; }
+  .sum-cell b { display: block; color: var(--text); font-size: 13px; font-weight: 600;
+    font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .sum-ladder { flex: 1; overflow-y: auto; font-family: monospace; font-size: 11px; }
+  .ladder-head, .ladder-row { display: grid; grid-template-columns: 58px 1fr 1fr 46px;
+    gap: 4px; padding: 3px 10px; font-variant-numeric: tabular-nums; }
+  .ladder-head { color: var(--muted); font-size: 10px; position: sticky; top: 0; background: var(--panel-2); }
+  .ladder-head span:not(:first-child), .ladder-row span:not(:first-child) { text-align: right; }
+  .ladder-row.poc { background: rgba(255,159,67,.14); }
+  .ladder-row.va { background: rgba(47,128,237,.10); }
+  .ladder-row .p { color: var(--muted); }
+  .ladder-row .b { color: var(--green); }
+  .ladder-row .s { color: var(--red); }
+  .ladder-row .d.pos { color: var(--green); }
+  .ladder-row .d.neg { color: var(--red); }
+
+  .up { color: var(--green); }
+  .down { color: var(--red); }
+  .flash-up { animation: fu .4s ease-out; }
+  .flash-down { animation: fd .4s ease-out; }
+  @keyframes fu { from { color: var(--green); } to { color: var(--text); } }
+  @keyframes fd { from { color: var(--red); } to { color: var(--text); } }
+
+  @media (max-width: 1100px) { .status .src span:last-child { display: none; } .hstat:nth-child(n+3) { display: none; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">Orderflow Terminal</div>
+  <div class="asset-wrap">
+    <div class="asset-btn" id="assetBtn"><span id="sym">BTC/USDT</span><span class="caret">▼</span></div>
+    <div class="asset-menu" id="assetMenu"><div id="watchlist"></div></div>
+  </div>
+  <div class="hprice"><span class="last" id="last">—</span><span id="chg">—</span></div>
+  <div class="hstats">
+    <div class="hstat">24h High<b id="high">—</b></div>
+    <div class="hstat">24h Low<b id="low">—</b></div>
+    <div class="hstat">24h Vol<b id="vol">—</b></div>
+  </div>
+  <div class="status">
+    <span class="src"><span id="dot" class="dot"></span><span id="statusText">WS: connecting…</span></span>
+    <span class="src"><span id="apiDot" class="dot"></span><span id="apiText">API: loading…</span></span>
+  </div>
+  <button class="book-toggle" id="bookToggle">Order Book ▤</button>
+</header>
+
+<div class="layout">
+  <div class="chart-wrap">
+    <div class="chart-label" id="chartLabel">Price · live stream</div>
+    <div class="chart-canvas-wrap"><canvas id="chart"></canvas></div>
+  </div>
+
+  <div class="drawer" id="drawer">
+    <h2>Order Book <span class="close" id="drawerClose">×</span></h2>
+    <div class="book">
+      <div class="book-cols"><span>Price (USDT)</span><span>Amount</span></div>
+      <div class="book-side asks" id="asks"></div>
+      <div class="mid" id="mid">—</div>
+      <div class="book-side bids" id="bids"></div>
+    </div>
+    <div class="trades" id="tradesPanel">
+      <h2>Recent Trades</h2>
+      <div class="trade-cols"><span>Price</span><span>Amount</span><span>Time</span></div>
+      <div class="trades-body" id="trades"></div>
+    </div>
+    <div class="candle-summary" id="candleSummary">
+      <div class="sum-grid" id="sumGrid"></div>
+      <div class="ladder-head"><span>Price</span><span>Buy</span><span>Sell</span><span>Delta</span></div>
+      <div class="sum-ladder" id="sumLadder"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  "use strict";
+
+  const SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "DOGEUSDT"];
+  let current = "BTCUSDT";
+
+  const BASE = "wss://stream.binance.com:9443/stream?streams=";
+  const fmt = (n, d = 2) => Number(n).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+  const pricePrec = s => (s.includes("BTC") ? 2 : s.includes("DOGE") ? 5 : 3);
+  const amtPrec  = s => (s.includes("BTC") ? 5 : 3);
+  const baseAsset = s => s.replace("USDT", "");
+  const $ = id => document.getElementById(id);
+
+  // ---- state ----
+  const tickers = {};       // symbol -> 24hr ticker payload
+  const charts = {};        // symbol -> [candle,...] (up to 100)
+  let ws = null, currentStream = "";
+
+  const MAX_CANDLES = 16;    // 1m candles with order flow, all visible
+  const MINUTE = 60000;
+
+  // ---- watchlist rows ----
+  const wl = $("watchlist");
+  SYMBOLS.forEach(sym => {
+    const row = document.createElement("div");
+    row.className = "wl-row" + (sym === current ? " active" : "");
+    row.dataset.sym = sym;
+    row.innerHTML = `<div class="wl-pair">${sym.replace("USDT", "")}/USDT</div>
+      <div><div class="wl-price" id="wp-${sym}">—</div><div class="wl-chg" id="wc-${sym}">—</div></div>`;
+    row.addEventListener("click", () => { switchSymbol(sym); $("assetMenu").classList.remove("open"); });
+    wl.appendChild(row);
+  });
+
+  // ---- asset dropdown + sliding order-book drawer ----
+  $("assetBtn").addEventListener("click", e => {
+    e.stopPropagation();
+    $("assetMenu").classList.toggle("open");
+  });
+  document.addEventListener("click", e => {
+    if (!e.target.closest(".asset-wrap")) $("assetMenu").classList.remove("open");
+  });
+  function toggleDrawer(open) {
+    $("drawer").classList.toggle("open", open);
+    $("bookToggle").classList.toggle("active", open);
+    drawChart(); // canvas width may change under the drawer
+  }
+  $("bookToggle").addEventListener("click", () => toggleDrawer(!$("drawer").classList.contains("open")));
+  $("drawerClose").addEventListener("click", () => toggleDrawer(false));
+
+  function setStatus(live, text) {
+    $("dot").classList.toggle("live", live);
+    $("statusText").textContent = text;
+  }
+  function setApiStatus(live, text) {
+    $("apiDot").classList.toggle("live", live);
+    $("apiText").textContent = text;
+  }
+
+  // ---- stream management: one socket for all tickers, switch depth/trade/kline streams on symbol change ----
+  function streamsFor(sym) {
+    const s = sym.toLowerCase();
+    return [
+      ...SYMBOLS.map(x => `${x.toLowerCase()}@ticker`),
+      `${s}@depth20@100ms`,
+      `${s}@aggTrade`,
+      `${s}@kline_1m`
+    ];
+  }
+
+  let reconnectTimer = null;
+  function scheduleReconnect() {
+    if (reconnectTimer) return; // one timer only — avoids thrashing the socket
+    setStatus(false, "WS: disconnected — retrying…");
+    reconnectTimer = setTimeout(() => { reconnectTimer = null; connect(); }, 2000);
+  }
+
+  function connect() {
+    const list = streamsFor(current);
+    currentStream = list.join("/");
+    // only close a socket that is already open; closing a CONNECTING socket aborts the handshake
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+      ws.onclose = null; // suppress the old socket's close handler
+      ws.close();
+    }
+    setStatus(false, "WS: connecting…");
+    ws = new WebSocket(BASE + currentStream);
+
+    ws.onopen = () => {
+      if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+      setStatus(true, "WS: live · " + current.replace("USDT", "/USDT"));
+    };
+    ws.onmessage = e => {
+      const msg = JSON.parse(e.data);
+      const d = msg.data;
+      if (!d) return;
+      if (d.e === "24hrTicker") onTicker(d);
+      else if (d.e === "depthUpdate") onDepth(d);
+      else if (d.e === "aggTrade") onTrade(d);
+      else if (d.e === "kline") onKline(d);
+    };
+    ws.onerror = () => { /* onclose handles the retry */ };
+    ws.onclose = () => scheduleReconnect();
+  }
+
+  function switchSymbol(sym) {
+    if (sym === current) return;
+    current = sym;
+    document.querySelectorAll(".wl-row").forEach(r => r.classList.toggle("active", r.dataset.sym === sym));
+    $("sym").textContent = sym.replace("USDT", "/USDT");
+    $("trades").innerHTML = "";
+    $("asks").innerHTML = "";
+    $("bids").innerHTML = "";
+    $("last").textContent = "—";
+    renderTicker(sym);
+    charts[sym] = (charts[sym] || []).slice(-MAX_CANDLES);
+    flows[sym] = flows[sym] || new Map();
+    bookState.bids = new Map(); bookState.asks = new Map(); bookState.lastUpdateId = null;
+    drawChart(); // immediately drop stale candles from the previous symbol
+    seed();
+    connect();
+  }
+
+  // ---- tickers ----
+  function onTicker(d) {
+    tickers[d.s] = d;
+    if (d.s === current) renderTicker(d.s);
+    const p = $("wp-" + d.s), c = $("wc-" + d.s);
+    if (!p) return;
+    p.textContent = fmt(d.c, pricePrec(d.s));
+    const chg = parseFloat(d.P);
+    c.textContent = (chg >= 0 ? "+" : "") + chg.toFixed(2) + "%";
+    c.className = "wl-chg " + (chg >= 0 ? "up" : "down");
+  }
+
+  function renderTicker(sym) {
+    const t = tickers[sym];
+    if (!t) return;
+    const el = $("last"), p = parseFloat(t.c);
+    if (el.dataset.prev && parseFloat(el.dataset.prev) !== p) {
+      const cls = p > parseFloat(el.dataset.prev) ? "flash-up" : "flash-down";
+      el.classList.remove("flash-up", "flash-down");
+      void el.offsetWidth;
+      el.classList.add(cls);
+    }
+    el.dataset.prev = t.c;
+    el.textContent = fmt(t.c, pricePrec(sym));
+    const chg = parseFloat(t.P);
+    $("chg").textContent = (chg >= 0 ? "+" : "") + chg.toFixed(2) + "%";
+    $("chg").className = chg >= 0 ? "up" : "down";
+    $("high").textContent = fmt(t.h, pricePrec(sym));
+    $("low").textContent = fmt(t.l, pricePrec(sym));
+    $("vol").textContent = fmt(parseFloat(t.q), 0) + " USDT";
+  }
+
+  // ---- order book ----
+  function onDepth(d) {
+    if (d.s !== current) return;
+    // drop updates older than the REST snapshot already merged
+    if (bookState.lastUpdateId && d.u < bookState.lastUpdateId) return;
+    bookState.lastUpdateId = d.u;
+    const levels = (arr, side) => {
+      const maxQty = Math.max(...arr.map(x => parseFloat(x[1])), 1e-9);
+      return arr.slice(0, 8).map(([price, qty]) => {
+        const q = parseFloat(qty);
+        const pct = Math.min(100, (q / maxQty) * 100);
+        return `<div class="book-row ${side}"><div class="depth" style="width:${pct}%"></div>
+          <span class="price">${fmt(price, pricePrec(current))}</span><span>${fmt(q, amtPrec(current))}</span></div>`;
+      }).join("");
+    };
+    // Binance depthUpdate gives partial book updates; keep full book via fetch-less snapshot merge
+    bookState.bids = mergeBook(bookState.bids, d.b);
+    bookState.asks = mergeBook(bookState.asks, d.a);
+    const bids = [...bookState.bids.entries()].sort((a, b) => b[0] - a[0]);
+    const asks = [...bookState.asks.entries()].sort((a, b) => a[0] - b[0]);
+    $("bids").innerHTML = levels(bids, "bid");
+    $("asks").innerHTML = levels(asks.slice(0, 8).reverse(), "ask");
+    if (asks.length && bids.length) {
+      $("mid").textContent = fmt((asks[0][0] + bids[0][0]) / 2, pricePrec(current));
+    }
+  }
+  const bookState = { bids: new Map(), asks: new Map() };
+  function mergeBook(map, updates) {
+    updates.forEach(([p, q]) => { if (parseFloat(q) === 0) map.delete(+p); else map.set(+p, q); });
+    return map;
+  }
+
+  // ---- order flow: aggressor buy/sell orders per candle, bucketed by price ----
+  const FLOW_BINS = 4;
+  const flows = {}; // symbol -> Map(candleOpenTime -> {buy: {qty:[], cnt:[]}, sell: {qty:[], cnt:[]}})
+  const bucketOf = ts => Math.floor(ts / MINUTE) * MINUTE;
+  const priceBin = (price, lo, hi) => Math.max(0, Math.min(FLOW_BINS - 1, Math.floor((price - lo) / ((hi - lo) || 1) * FLOW_BINS)));
+
+  function newFlow() {
+    return {
+      buy:  { qty: new Array(FLOW_BINS).fill(0), cnt: new Array(FLOW_BINS).fill(0) },
+      sell: { qty: new Array(FLOW_BINS).fill(0), cnt: new Array(FLOW_BINS).fill(0) }
+    };
+  }
+  function addFlow(sym, ts, price, qty, aggressorBuy) {
+    const key = bucketOf(ts);
+    let byTime = flows[sym] || (flows[sym] = new Map());
+    let f = byTime.get(key);
+    if (!f) { f = newFlow(); byTime.set(key, f); }
+    const candle = (charts[sym] || []).find(c => c.t === key);
+    const lo = candle ? candle.l : price, hi = candle ? candle.h : price;
+    const b = priceBin(price, lo, hi);
+    const side = f[aggressorBuy ? "buy" : "sell"];
+    side.qty[b] += qty;
+    side.cnt[b] += 1;
+    if (byTime.size > 90) {
+      const oldest = byTime.keys().next().value;
+      if (oldest !== key) byTime.delete(oldest);
+    }
+  }
+
+  // ---- trades ----
+  function onTrade(d) {
+    if (d.s !== current) return;
+    const aggressorBuy = !d.m; // m=true means buyer is maker => seller aggressed
+    addFlow(current, d.T, +d.p, +d.q, aggressorBuy);
+    const t = $("trades");
+    const row = document.createElement("div");
+    row.className = "trade-row " + (aggressorBuy ? "buy" : "sell");
+    const time = new Date(d.T).toLocaleTimeString("en-GB", { hour12: false });
+    row.innerHTML = `<span>${fmt(d.p, pricePrec(current))}</span><span>${fmt(d.q, amtPrec(current))}</span><span>${time}</span>`;
+    t.prepend(row);
+    while (t.childElementCount > 12) t.lastElementChild.remove();
+  }
+
+  // ---- candlestick chart (canvas, no dependencies) ----
+  function onKline(d) {
+    if (d.s !== current) return;
+    const arr = charts[current] || (charts[current] = []);
+    const k = d.k;
+    const candle = { t: k.t, o: +k.o, h: +k.h, l: +k.l, c: +k.c, v: +k.v, x: k.x };
+    const last = arr[arr.length - 1];
+    if (last && last.t === candle.t) arr[arr.length - 1] = candle; // update in-progress candle
+    else if (!last || candle.t > last.t) { arr.push(candle); if (arr.length > MAX_CANDLES) arr.shift(); }
+    drawChart();
+  }
+
+  // ---- Dhan-style metrics: delta, POC, value area (70%), imbalances ----
+  function flowStats(candle) {
+    const f = flows[current] && flows[current].get(candle.t);
+    const buy = f ? f.buy.qty : new Array(FLOW_BINS).fill(0);
+    const sell = f ? f.sell.qty : new Array(FLOW_BINS).fill(0);
+    const total = buy.map((b, i) => b + sell[i]);
+    const delta = buy.reduce((a, b) => a + b, 0) - sell.reduce((a, b) => a + b, 0);
+    const poc = total.indexOf(Math.max(...total));
+    const volSum = total.reduce((a, b) => a + b, 0);
+    // value area: expand outward from POC until ~70% of volume covered
+    let lo = poc, hi = poc, acc = total[poc];
+    while (acc < volSum * 0.7 && (lo > 0 || hi < FLOW_BINS - 1)) {
+      const dl = lo > 0 ? total[lo - 1] : -1;
+      const dh = hi < FLOW_BINS - 1 ? total[hi + 1] : -1;
+      if (dh >= dl) hi++; else lo--;
+      acc += dh >= dl ? total[hi] : total[lo];
+    }
+    const priceOf = b => candle.l + ((b + 0.5) / FLOW_BINS) * (candle.h - candle.l);
+    const imbalance = total.map((_, b) => {
+      const a = buy[b], s = sell[b];
+      if (!a && !s) return 0;
+      const ratio = Math.max(a, s) / Math.max(1e-9, Math.min(a, s));
+      return ratio >= 3 ? (a >= s ? 1 : -1) : 0;
+    });
+    return { buy, sell, total, delta, poc, vah: priceOf(hi), val: priceOf(lo), priceOf, imbalance, volSum };
+  }
+
+  let panelRects = []; // hit regions for click-to-summary
+  function drawChart() {
+    const canvas = $("chart"), ctx = canvas.getContext("2d");
+    const dpr = window.devicePixelRatio || 1;
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    canvas.width = w * dpr; canvas.height = h * dpr;
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, w, h);
+    const data = charts[current] || [];
+    if (!data.length) return;
+
+    const padL = 8, padR = 58, padT = 30, padB = 20;
+    const plotW = w - padL - padR, plotH = h - padT - padB;
+    const visible = data.slice(-MAX_CANDLES);
+    const min = Math.min(...visible.map(d => d.l)), max = Math.max(...visible.map(d => d.h));
+    const range = (max - min) || 1;
+    const step = plotW / visible.length;
+    const bw = Math.max(4, Math.min(10, step * 0.12));
+    const x = i => padL + step * (i + 0.5);
+    const y = v => padT + (1 - (v - min) / range) * plotH;
+    const barMax = Math.max(6, step * 0.32); // fat flow bars
+    const txtMax = Math.max(6, step * 0.20); // space reserved for the order table text
+
+    // grid + price axis
+    ctx.strokeStyle = "#2b3139"; ctx.fillStyle = "#848e9c"; ctx.font = "11px sans-serif";
+    ctx.textAlign = "left";
+    for (let i = 0; i <= 4; i++) {
+      const gy = padT + (i / 4) * plotH;
+      ctx.beginPath(); ctx.moveTo(padL, gy); ctx.lineTo(padL + plotW, gy); ctx.stroke();
+      ctx.fillText(fmt(max - (i / 4) * range, pricePrec(current)), padL + plotW + 6, gy + 4);
+    }
+
+    // Dhan-style footprint: [aggressor sell | candle | aggressor buy] with Delta / POC / VA
+    const asset = baseAsset(current);
+    const colW = step - 4;
+    const cellW = (colW - bw) / 2;
+    panelRects = [];
+    visible.forEach((d, i) => {
+      const cx = x(i);
+      const topY = y(d.h), botY = y(d.l);
+      const s = flowStats(d);
+      const rowH = Math.max(3, (botY - topY) / FLOW_BINS);
+      const x0 = cx - colW / 2, x1 = cx + colW / 2;
+
+      // panel + value-area wash
+      ctx.fillStyle = "rgba(17,20,25,.92)";
+      ctx.fillRect(x0, topY - 14, colW, botY - topY + 18);
+      ctx.fillStyle = "rgba(47,128,237,.13)";
+      ctx.fillRect(x0, y(s.vah), colW, y(s.val) - y(s.vah));
+      ctx.strokeStyle = "#363d47"; ctx.lineWidth = 1;
+      ctx.strokeRect(x0, topY - 14, colW, botY - topY + 18);
+
+      // header: time + delta
+      ctx.fillStyle = "#20262e"; ctx.fillRect(x0, topY - 14, colW, 12);
+      ctx.font = "bold 8px monospace"; ctx.textAlign = "center";
+      ctx.fillStyle = s.delta >= 0 ? "#0ecb81" : "#f6465d";
+      ctx.fillText("Δ " + (s.delta >= 0 ? "+" : "") + s.delta.toFixed(2), cx, topY - 5);
+      ctx.strokeStyle = "#363d47";
+      ctx.beginPath(); ctx.moveTo(x0, topY - 2); ctx.lineTo(x1, topY - 2); ctx.stroke();
+
+      const leftCellX = cx - bw / 2 - cellW;
+      const rightCellX = cx + bw / 2;
+      const maxV = Math.max(1e-9, ...s.buy, ...s.sell);
+
+      for (let row = 0; row < FLOW_BINS; row++) {
+        const b = FLOW_BINS - 1 - row; // data index (low-based) for this top-down row
+        const rowY = topY + row * rowH;
+        const rh = Math.max(3, rowH - 1);
+        const limitPrice = s.priceOf(b);
+        // POC highlight + row separator
+        if (b === s.poc) { ctx.fillStyle = "rgba(255,159,67,.18)"; ctx.fillRect(x0, rowY, colW, rh); }
+        if (s.imbalance[b]) {
+          ctx.fillStyle = s.imbalance[b] > 0 ? "rgba(14,203,129,.18)" : "rgba(246,70,93,.18)";
+          ctx.fillRect(x0, rowY, colW, rh);
+        }
+        ctx.strokeStyle = "#242a32";
+        ctx.beginPath(); ctx.moveTo(x0, rowY + rh); ctx.lineTo(x1, rowY + rh); ctx.stroke();
+
+        // sell volume bar (left) + qty
+        if (s.sell[b]) {
+          const bwS = Math.max(2, (s.sell[b] / maxV) * (cellW - 3));
+          ctx.fillStyle = "rgba(246,70,93,.65)";
+          ctx.fillRect(leftCellX + cellW - bwS, rowY, bwS, rh);
+          ctx.font = "7px monospace"; ctx.textAlign = "right";
+          ctx.fillStyle = "#f6465d";
+          ctx.fillText(s.sell[b].toFixed(2), leftCellX + cellW - 1, rowY + rh - 1);
+        }
+        // price label in center of candle strip
+        ctx.font = "6px monospace"; ctx.textAlign = "center"; ctx.fillStyle = "#9aa4b2";
+        ctx.fillText(Math.round(limitPrice), cx, rowY + rh - 1);
+        // buy volume bar (right) + qty
+        if (s.buy[b]) {
+          const bwB = Math.max(2, (s.buy[b] / maxV) * (cellW - 3));
+          ctx.fillStyle = "rgba(14,203,129,.65)";
+          ctx.fillRect(rightCellX, rowY, bwB, rh);
+          ctx.font = "7px monospace"; ctx.textAlign = "left";
+          ctx.fillStyle = "#0ecb81";
+          ctx.fillText(s.buy[b].toFixed(2), rightCellX + 1, rowY + rh - 1);
+        }
+        if (b === s.poc) { ctx.fillStyle = "#ff9f43"; ctx.font = "7px monospace"; ctx.textAlign = "left"; ctx.fillText("POC", x0 + 1, rowY + 6); }
+      }
+
+      // candle overlaid in center strip
+      const up = d.c >= d.o;
+      const color = up ? "#0ecb81" : "#f6465d";
+      ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(cx, topY); ctx.lineTo(cx, botY); ctx.stroke();
+      const bodyTop = y(Math.max(d.o, d.c)), bodyBot = y(Math.min(d.o, d.c));
+      ctx.fillRect(cx - bw / 2, bodyTop, bw, Math.max(2, bodyBot - bodyTop));
+      panelRects.push({ x0, x1, top: topY - 14, bot: botY + 4, candle: d });
+    });
+
+    ctx.textAlign = "left";
+
+    // last price line + tag
+    const last = data[data.length - 1].c;
+    const rising = last >= data[0].o;
+    const ly = y(last);
+    ctx.setLineDash([4, 4]); ctx.strokeStyle = rising ? "#0ecb81" : "#f6465d";
+    ctx.beginPath(); ctx.moveTo(padL, ly); ctx.lineTo(padL + plotW, ly); ctx.stroke(); ctx.setLineDash([]);
+    const tag = fmt(last, pricePrec(current));
+    ctx.font = "bold 11px sans-serif";
+    const tagW = Math.max(48, ctx.measureText(tag).width + 8);
+    ctx.fillStyle = rising ? "#0ecb81" : "#f6465d";
+    ctx.fillRect(w - tagW - 1, ly - 9, tagW, 18);
+    ctx.fillStyle = "#0b0e11";
+    ctx.fillText(tag, w - tagW + 3, ly + 4);
+
+    // time labels
+    ctx.fillStyle = "#848e9c"; ctx.font = "11px sans-serif"; ctx.textAlign = "center";
+    [0, Math.floor(visible.length / 2), visible.length - 1].forEach(i => {
+      const d = visible[i];
+      const label = new Date(d.t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+      ctx.fillText(label, x(i), h - 5);
+    });
+    ctx.textAlign = "left";
+    $("chartLabel").textContent = "Order Flow · 1m · " + current.replace("USDT", "/USDT") +
+      "  (qty in " + asset + ")  ◀ SELL | BUY ▶   Δ=Delta   POC   VA   ◆=Imbalance   · click candle for summary";
+  }
+
+  // ---- click a candle to open its Dhan-style Trade Summary ----
+  function showCandleSummary(candle) {
+    const s = flowStats(candle);
+    const asset = baseAsset(current);
+    const cells = [
+      ["Time", new Date(candle.t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })],
+      ["O / H / L / C", [candle.o, candle.h, candle.l, candle.c].map(v => fmt(v, pricePrec(current))).join(" / ")],
+      ["Total Volume", s.volSum.toFixed(3) + " " + asset],
+      ["Delta", (s.delta >= 0 ? "+" : "") + s.delta.toFixed(3) + " " + asset],
+      ["POC", fmt(s.priceOf(s.poc), pricePrec(current))],
+      ["VAH / VAL", fmt(s.vah, pricePrec(current)) + " / " + fmt(s.val, pricePrec(current))]
+    ];
+    $("sumGrid").innerHTML = cells.map(([k, v]) => `<div class="sum-cell">${k}<b>${v}</b></div>`).join("");
+    $("sumLadder").innerHTML = s.total.map((_, b) => {
+      const p = s.priceOf(b);
+      const cls = b === s.poc ? "poc" : "";
+      const vaCls = (p <= s.vah && p >= s.val && s.total[b] > 0) ? "va" : "";
+      const d = s.buy[b] - s.sell[b];
+      return `<div class="ladder-row ${cls} ${vaCls}"><span class="p">${fmt(p, pricePrec(current))}</span>` +
+        `<span class="b">${s.buy[b].toFixed(3)}</span><span class="s">${s.sell[b].toFixed(3)}</span>` +
+        `<span class="d ${d >= 0 ? "pos" : "neg"}">${d >= 0 ? "+" : ""}${d.toFixed(3)}</span></div>`;
+    }).reverse().join("");
+    $("drawer").querySelector(".book").style.display = "none";
+    $("tradesPanel").style.display = "none";
+    $("candleSummary").classList.add("open");
+    $("drawer").querySelector("h2").firstChild.textContent = "Candle Trade Summary ";
+    toggleDrawer(true);
+  }
+  $("chart").addEventListener("click", e => {
+    const r = $("chart").getBoundingClientRect();
+    const px = e.clientX - r.left, py = e.clientY - r.top;
+    const hit = panelRects.find(p => px >= p.x0 && px <= p.x1 && py >= p.top && py <= p.bot);
+    if (hit) showCandleSummary(hit.candle);
+  });
+  $("bookToggle").addEventListener("click", () => {
+    $("drawer").querySelector(".book").style.display = "";
+    $("tradesPanel").style.display = "";
+    $("candleSummary").classList.remove("open");
+    $("drawer").querySelector("h2").firstChild.textContent = "Order Book ";
+  });
+
+  window.addEventListener("resize", drawChart);
+
+  // ---- fetch ~N minutes of aggTrades via lastId pagination ----
+  async function fetchAggHistory(sym, minutes) {
+    const cutoff = Date.now() - minutes * 60000;
+    const all = [];
+    let lastId = null;
+    for (let page = 0; page < 16; page++) {
+      let url = `https://api.binance.com/api/v3/aggTrades?symbol=${sym}&limit=1000`;
+      if (lastId) url += `&fromId=${lastId + 1}`;
+      else url += `&startTime=${cutoff}`;
+      const res = await fetch(url);
+      if (!res.ok) break;
+      const batch = await res.json();
+      if (!batch.length) break;
+      all.push(...batch);
+      lastId = batch[batch.length - 1].a;
+      if (batch[batch.length - 1].T > Date.now() - 30000) break;
+      if (batch.length < 1000) break;
+    }
+    return all;
+  }
+
+  // ---- REST bootstrap: seed 24h tickers, depth snapshot, recent trades, kline history ----
+  let seedGen = 0;
+  async function seed() {
+    const sym = current, gen = ++seedGen;
+    try {
+      const [tickerRes, depthRes, tradesRes, klineRes] = await Promise.all([
+        fetch(`https://api.binance.com/api/v3/ticker/24hr?symbols=${JSON.stringify(SYMBOLS)}`),
+        fetch(`https://api.binance.com/api/v3/depth?symbol=${sym}&limit=20`),
+        fetch(`https://api.binance.com/api/v3/trades?symbol=${sym}&limit=12`),
+        fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=1m&limit=${MAX_CANDLES}`)
+      ]);
+      const [tickersArr, depth, trades, klines] = await Promise.all([
+        tickerRes.json(), depthRes.json(), tradesRes.json(), klineRes.json()
+      ]);
+      const agg = await fetchAggHistory(sym, 16); // ~16 min of real flow; longer TFs anchor it to the newest candle
+      if (gen !== seedGen) return; // a newer symbol's seed superseded this one
+      tickersArr.forEach(t => onTicker(t));
+      bookState.bids = new Map(depth.bids.map(([p, q]) => [+p, q]));
+      bookState.asks = new Map(depth.asks.map(([p, q]) => [+p, q]));
+      const bids = [...bookState.bids.entries()].sort((a, b) => b[0] - a[0]);
+      const asks = [...bookState.asks.entries()].sort((a, b) => a[0] - b[0]);
+      const maxQty = Math.max(...bids.map(x => +x[1]), ...asks.map(x => +x[1]), 1e-9);
+      const rows = (arr, side) => arr.slice(0, 8).map(([p, q]) =>
+        `<div class="book-row ${side}"><div class="depth" style="width:${(+q / maxQty) * 100}%"></div>
+         <span class="price">${fmt(p, pricePrec(sym))}</span><span>${fmt(q, amtPrec(sym))}</span></div>`).join("");
+      $("asks").innerHTML = rows(asks.slice(0, 8).reverse(), "ask");
+      $("bids").innerHTML = rows(bids, "bid");
+      $("mid").textContent = fmt((asks[0][0] + bids[0][0]) / 2, pricePrec(sym));
+      trades.slice().reverse().forEach(d => {
+        const row = document.createElement("div");
+        row.className = "trade-row " + (d.isBuyerMaker ? "sell" : "buy");
+        row.innerHTML = `<span>${fmt(d.price, pricePrec(sym))}</span><span>${fmt(d.qty, amtPrec(sym))}</span><span>${new Date(d.time).toLocaleTimeString("en-GB", { hour12: false })}</span>`;
+        $("trades").appendChild(row);
+      });
+      charts[sym] = klines.slice(-MAX_CANDLES).map(k => ({ t: k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5], x: k[8] }));
+      flows[sym] = new Map();
+      agg.forEach(a => addFlow(sym, a.T, +a.p, +a.q, !a.m));
+      if (gen === seedGen) drawChart();
+    } catch (err) {
+      setApiStatus(false, "API: bootstrap failed");
+      console.warn("REST bootstrap failed; WebSocket will still stream:", err);
+    }
+  }
+
+  // ---- REST poller: runs alongside the WebSocket, reconciling 24h stats every 10s ----
+  async function pollApi() {
+    try {
+      const res = await fetch(`https://api.binance.com/api/v3/ticker/24hr?symbols=${JSON.stringify(SYMBOLS)}`);
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const arr = await res.json();
+      arr.forEach(t => onTicker(t));
+      setApiStatus(true, "API: synced · " + new Date().toLocaleTimeString("en-GB", { hour12: false }));
+    } catch (err) {
+      setApiStatus(false, "API: error — retrying…");
+      console.warn("REST poll failed:", err);
+    }
+  }
+
+  seed();
+  connect();
+  pollApi();
+  setInterval(pollApi, 10000);
+})();
+</script>
+</body>
+</html>
